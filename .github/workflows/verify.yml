@@ -12,4 +12,6 @@ jobs:
           cache: maven
       - run: docker compose up -d --wait
       - run: mvn -B package
-      - run: python3 scripts/demo.py
+      - run: cargo test --locked --manifest-path cli/Cargo.toml
+      - run: cargo build --locked --manifest-path cli/Cargo.toml
+      - run: SNAPSHOT_CLI=cli/target/debug/tenant-snapshot python3 scripts/demo.py

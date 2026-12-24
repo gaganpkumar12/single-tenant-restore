@@ -62,6 +62,13 @@ def demo():
             omit = create("A","comment","x","Optional note",task["id"])
             newer = create("A","project","n","Old name")
             snapshot = api("A","/snapshot")
+            if cli := os.getenv("SNAPSHOT_CLI"):
+                exported = subprocess.check_output([cli,"export","A",BASE],env=dict(os.environ,TENANT_TOKEN=TOKENS["A"]))
+                assert json.loads(exported) == snapshot
+                with tempfile.NamedTemporaryFile(suffix=".json") as backup:
+                    backup.write(exported)
+                    backup.flush()
+                    subprocess.run([cli,"validate","A",backup.name],check=True)
             b = create("B","project","p","Initial value")
             baseline = {i["id"]:i for i in api("B","/snapshot")["items"]}
             def writer():
@@ -78,6 +85,7 @@ def demo():
             rejected(403,"B","/restores","POST",snapshot)
             rejected(400,"A","/restores","POST",dict(snapshot,items=[task]))
             job = api("A","/restores","POST",snapshot)
+            second_job = api("A","/restores","POST",snapshot)
             path = "/restores/" + job["id"]
             rejected(404,"B",path)
             diffs = {d["id"]:d["decision"] for d in job["diff"]}
@@ -103,6 +111,17 @@ def demo():
             assert actual[newer["id"]] == newer and omit["id"] not in actual
             for row in (project, task, comment):
                 assert all(actual[row["id"]][k] == row[k] for k in ("kind","parent","content"))
+            # Apply another plan captured before restoration. Its old revision must fail.
+            edited = api("A","/items","PUT",dict(actual[project["id"]],content="Edited after dry run"))
+            stale_path = "/restores/" + second_job["id"]
+            api("A",stale_path+"/apply","POST",{"ids":[project["id"]]})
+            for _ in range(100):
+                late = api("A",stale_path)
+                if late["state"] == "DONE_WITH_CONFLICTS":
+                    break
+                time.sleep(.1)
+            assert any(row["outcome"] == "VERSION_CONFLICT" for row in late["diff"])
+            assert edited in api("A","/snapshot")["items"]
             stop.set()
             latest, writes = future.result()
             baseline[b["id"]] = latest

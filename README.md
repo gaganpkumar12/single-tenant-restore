@@ -34,3 +34,15 @@ Tenant and record ID form a composite primary key and foreign key. The restore j
 A tenant-scoped transaction lock serializes mutations within one tenant. Every record write takes a new sequence revision, including deletion. A newer differing value becomes a conflict at staging. Apply checks the revision observed in the dry run again. Existing rows with matching content are unchanged. Missing rows and matching tombstones are eligible for selective recovery. The worker processes parents first and records any dependency or version conflict alongside successful selections.
 
 The queue claim, restored rows and outcomes commit together. PostgreSQL releases the claim and rolls back tentative changes on worker death. A restarted worker picks up the saved selection. The demo targets snapshots of up to 10,000 records and uses one transaction per selected batch. Exported JSON is a trusted operator backup. Authentication here models two local tenants. Production use requires managed identity, backup authenticity and protected external storage.
+
+### Rust snapshot CLI
+
+With Rust 1.93+, build the optional command from the repository root. Export validates the response before emitting it on stdout. Offline validation checks the tenant, format, record IDs, versions and parent types.
+
+```sh
+cargo build --locked --manifest-path cli/Cargo.toml
+TENANT_TOKEN=local-demo-a cli/target/debug/tenant-snapshot export A http://localhost:8082 > tenant-a.json
+cli/target/debug/tenant-snapshot validate A tenant-a.json
+```
+
+Start the API before exporting. To exercise both CLI commands inside the crash demo, run `SNAPSHOT_CLI=cli/target/debug/tenant-snapshot python3 scripts/demo.py` with the API port available.
