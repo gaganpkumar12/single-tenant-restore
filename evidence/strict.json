@@ -1,0 +1,33 @@
+{
+  "scope": "Disposable local PostgreSQL 16 with synthetic data",
+  "scenarios": [
+    {
+      "mode": "BEST_EFFORT",
+      "parent": "VERSION_CONFLICT",
+      "task": "RESTORED",
+      "comment": "RESTORED",
+      "tenant_b_unchanged": true,
+      "replay_mode_locked": true
+    },
+    {
+      "mode": "STRICT",
+      "parent": "VERSION_CONFLICT",
+      "task": "BLOCKED_ANCESTOR",
+      "comment": "BLOCKED_ANCESTOR",
+      "tenant_b_unchanged": true,
+      "replay_mode_locked": true
+    },
+    {
+      "unselected_grandparent_blocked": true,
+      "original_preview_preserved": true
+    }
+  ],
+  "worker_crash": {
+    "restored": 3,
+    "unselected": 1,
+    "newer_edit": "CONFLICT",
+    "interrupted_job": "recovered",
+    "tenant_b_writes": 60,
+    "unexpected_tenant_b_changes": 0
+  }
+}

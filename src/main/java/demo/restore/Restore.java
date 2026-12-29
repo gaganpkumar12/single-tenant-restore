@@ -12,7 +12,10 @@ class Restore {
     final TenantData data;
     final JdbcTemplate db;
     Restore(TenantData data,JdbcTemplate db) { this.data=data; this.db=db; }
-    record Selection(Set<String> ids) {}
+    enum Mode { BEST_EFFORT, STRICT }
+    record Selection(Set<String> ids, Mode mode) {
+        Selection { if (mode == null) mode = Mode.BEST_EFFORT; }
+    }
 
     @PostMapping("/restores")
     @Transactional
@@ -36,10 +39,11 @@ class Restore {
         for (Item row:snap.items()) {
             Live live=data.live(tenant,row.id());
             db.update("""
-                insert into stage(tenant,job,id,kind,parent,content,snapshot_version,observed,decision)
-                values(?,?,?,?,?,?,?,?,?)
+                insert into stage(tenant,job,id,kind,parent,content,snapshot_version,observed,decision,reviewed_content,reviewed_deleted)
+                values(?,?,?,?,?,?,?,?,?,?,?)
                 """,tenant,job,row.id(),row.kind(),row.parent(),row.content(),row.version(),
-                    live==null ? null : live.item().version(),decision(row,live));
+                    live==null ? null : live.item().version(),decision(row,live),
+                    live==null ? null : live.item().content(),live==null ? null : live.deleted());
         }
         return detail(auth,job);
     }
@@ -55,12 +59,13 @@ class Restore {
     @GetMapping("/restores/{job}")
     public Map<String,Object> detail(@RequestHeader("Authorization") String auth,@PathVariable UUID job) {
         String tenant=data.tenant(auth);
-        var rows=db.queryForList("select id,state from restore_job where tenant=? and id=?",tenant,job);
+        var rows=db.queryForList("select id,state,mode from restore_job where tenant=? and id=?",tenant,job);
         check(!rows.isEmpty(),HttpStatus.NOT_FOUND,"Unknown restore");
         var result=rows.getFirst();
         result.put("diff",db.queryForList("""
             select s.id,s.kind,s.parent,s.content as snapshot_content,s.snapshot_version,s.observed as reviewed_version,
-              i.content as current_content,i.deleted as currently_deleted,s.decision,s.selected,s.outcome
+              s.reviewed_content,s.reviewed_deleted,i.version as current_version,
+              i.content as current_content,i.deleted as currently_deleted,s.decision,s.selected,s.outcome,s.blocked_by
             from stage s left join item i on i.tenant=s.tenant and i.id=s.id
             where s.tenant=? and s.job=? order by s.kind,s.id
             """,tenant,job));
@@ -73,11 +78,11 @@ class Restore {
         String tenant=data.tenant(auth);
         data.lock(tenant);
         check(selection.ids()!=null && !selection.ids().isEmpty(),HttpStatus.BAD_REQUEST,"Select records to restore");
-        var rows=db.queryForList("select state from restore_job where tenant=? and id=?",String.class,tenant,job);
+        var rows=db.queryForList("select state,mode from restore_job where tenant=? and id=?",tenant,job);
         check(!rows.isEmpty(),HttpStatus.NOT_FOUND,"Unknown restore");
-        if (!rows.getFirst().equals("DRAFT")) {
+        if (!rows.getFirst().get("state").equals("DRAFT")) {
             var selected=db.queryForList("select id from stage where tenant=? and job=? and selected",String.class,tenant,job);
-            check(new HashSet<>(selected).equals(selection.ids()),HttpStatus.CONFLICT,"Selection already fixed");
+            check(rows.getFirst().get("mode").equals(selection.mode().name()) && new HashSet<>(selected).equals(selection.ids()),HttpStatus.CONFLICT,"Selection already fixed");
             return detail(auth,job);
         }
         for (String id:selection.ids()) {
@@ -91,7 +96,7 @@ class Restore {
               and (i.id is null or i.deleted or i.kind<>p.kind)
             """,Integer.class,tenant,job);
         check(missing==0,HttpStatus.CONFLICT,"Select the missing ancestors as well");
-        db.update("update restore_job set state='QUEUED' where tenant=? and id=?",tenant,job);
+        db.update("update restore_job set state='QUEUED',mode=? where tenant=? and id=?",selection.mode().name(),tenant,job);
         return detail(auth,job);
     }
 }

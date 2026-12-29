@@ -15,3 +15,9 @@ create table if not exists stage (
  selected boolean not null default false, outcome text,
  primary key(tenant,job,id), foreign key(tenant,job) references restore_job(tenant,id)
 );
+
+alter table restore_job add column if not exists mode text not null default 'BEST_EFFORT'
+ check (mode in ('BEST_EFFORT','STRICT'));
+alter table stage add column if not exists blocked_by text;
+alter table stage add column if not exists reviewed_content text;
+alter table stage add column if not exists reviewed_deleted boolean;

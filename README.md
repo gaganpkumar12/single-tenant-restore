@@ -46,3 +46,13 @@ cli/target/debug/tenant-snapshot validate A tenant-a.json
 ```
 
 Start the API before exporting. To exercise both CLI commands inside the crash demo, run `SNAPSHOT_CLI=cli/target/debug/tenant-snapshot python3 scripts/demo.py` with the API port available.
+
+### Restore a hierarchy safely
+
+A restore preview now retains the snapshot, the exact text and deletion status seen at review, and the latest live values and revisions. Older jobs have null review fields when no original text was captured.
+
+- The default `BEST_EFFORT` mode preserves independent recovery of a task when its parent still exists but changed.
+- Send `{"ids":["p","t","c"],"mode":"STRICT"}` to the apply endpoint to skip descendants of a conflicted project. A changed unselected ancestor also blocks the branch. The response names the original ancestor in `blocked_by`. Independent branches can still succeed.
+- An identical replay returns the saved job. Changing the mode or selected IDs returns HTTP 409.
+
+With the database running and the JAR built, run `python3 scripts/strict_demo.py` on a disposable database. It compares both modes, tests a changed unselected grandparent and checks isolation for overlapping customer IDs. See [the observed results](evidence/strict.json).

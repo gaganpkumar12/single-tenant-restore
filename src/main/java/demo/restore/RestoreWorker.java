@@ -1,7 +1,9 @@
 package demo.restore;
 
 import static demo.restore.TenantData.*;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -27,22 +29,40 @@ class RestoreWorker {
     @Transactional
     public void process() {
         var jobs=db.queryForList("""
-            select tenant,id from restore_job where state='QUEUED'
+            select tenant,id,mode from restore_job where state='QUEUED'
             order by created_at limit 1 for update skip locked
             """);
         if (jobs.isEmpty()) return;
         String tenant=(String)jobs.getFirst().get("tenant");
         UUID job=(UUID)jobs.getFirst().get("id");
         data.lock(tenant);
-        var selected=db.queryForList("""
-            select * from stage where tenant=? and job=? and selected
+        boolean strict="STRICT".equals(jobs.getFirst().get("mode"));
+        var staged=db.queryForList("""
+            select * from stage where tenant=? and job=?
             order by case kind when 'project' then 1 when 'task' then 2 else 3 end,id
             """,tenant,job);
         boolean conflict=false;
-        for (var row:selected) {
-            String result=restore(tenant,row);
-            conflict |= !result.equals("RESTORED");
-            db.update("update stage set outcome=? where tenant=? and job=? and id=?",result,tenant,job,row.get("id"));
+        // Parents precede children. Propagate the original blocker through unselected tasks too.
+        var blocked=new HashMap<String,String>();
+        for (var row:staged) {
+            String id=(String)row.get("id");
+            String blocker=blocked.get((String)row.get("parent"));
+            if (!Boolean.TRUE.equals(row.get("selected"))) {
+                if (strict && !"comment".equals(row.get("kind"))) {
+                    Live live=data.live(tenant,id);
+                    if (blocker!=null) blocked.put(id,blocker);
+                    else if (!"UNCHANGED".equals(row.get("decision")) || live==null || live.deleted()
+                            || !Objects.equals(row.get("observed"),live.item().version())) blocked.put(id,id);
+                }
+                continue;
+            }
+            String result=blocker==null ? restore(tenant,row) : "BLOCKED_ANCESTOR";
+            if (!result.equals("RESTORED")) {
+                conflict=true;
+                if (strict) blocked.put(id,blocker==null ? id : blocker);
+            }
+            db.update("update stage set outcome=?,blocked_by=? where tenant=? and job=? and id=?",
+                      result,blocker,tenant,job,id);
             if (crash) Runtime.getRuntime().halt(74);
         }
         db.update("update restore_job set state=? where tenant=? and id=?",conflict?"DONE_WITH_CONFLICTS":"DONE",tenant,job);
